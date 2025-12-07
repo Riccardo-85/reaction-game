@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D Reaction Timer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Poppins:wght@600&display=swap" rel="stylesheet">
+
+  <!-- Three.js -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0F172A;
+      --surface: #1E293B;
+      --text: #F1F5F9;
+      --secondary: #94A3B8;
+      --ready: #10B981;
+      --waiting: #F59E0B;
+      --result: #3B82F6;
+      --error: #EF4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, sans-serif;
+      display: flex;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 900px;
+      display: grid;
+      gap: 24px;
+    }
+
+    header h1 {
+      font-family: Poppins, system-ui, sans-serif;
+      margin: 0;
+      font-size: 1.8rem;
+    }
+
+    header p {
+      margin: 4px 0 0;
+      color: var(--secondary);
+    }
+
+    .game {
+      background: var(--surface);
+      border-radius: 12px;
+      padding: 16px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #020617;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      pointer-events: none;
+      padding: 16px;
+      font-weight: 600;
+      font-size: 1.4rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    button {
+      background: var(--ready);
+      color: #022c22;
+      border: none;
+      padding: 12px 18px;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.2s ease;
+    }
+
+    button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid #334155;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    .status {
+      font-weight: 600;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      background: #020617;
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 0.95rem;
+    }
+
+    .stat {
+      color: var(--secondary);
+    }
+
+    .stat span {
+      display: block;
+      color: var(--text);
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    footer {
+      color: var(--secondary);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>3D Reaction Timer</h1>
+      <p>Click as soon as the object turns green. False starts are penalized.</p>
+    </header>
+
+    <section class="game">
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="overlay" id="overlay"></div>
+      </div>
+
+      <div class="controls">
+        <div class="status" id="statusText">Press start when ready.</div>
+        <div style="display:flex; gap:8px;">
+          <button id="startBtn">Start</button>
+          <button id="resetBtn" class="secondary">Reset</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat">Attempts<span id="attempts">0</span></div>
+        <div class="stat">Best (ms)<span id="best">—</span></div>
+        <div class="stat">Average (ms)<span id="average">—</span></div>
+        <div class="stat">Last (ms)<span id="last">—</span></div>
+      </div>
+    </section>
+
+    <footer>
+      Built with vanilla JavaScript and Three.js. No storage, no frameworks — pure signal.
+    </footer>
+  </div>
+
+  <script>
+    /* =========================
+       Game State & Timing
+    ========================== */
+    const State = {
+      IDLE: 'idle',
+      WAITING: 'waiting',
+      READY: 'ready',
+      RESULT: 'result',
+      ERROR: 'error'
+    };
+
+    let state = State.IDLE;
+    let startTimestamp = 0;
+    let timeoutId = null;
+
+    const attempts = [];
+
+    /* =========================
+       DOM References
+    ========================== */
+    const startBtn = document.getElementById('startBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const statusText = document.getElementById('statusText');
+    const overlay = document.getElementById('overlay');
+
+    const attemptsEl = document.getElementById('attempts');
+    const bestEl = document.getElementById('best');
+    const averageEl = document.getElementById('average');
+    const lastEl = document.getElementById('last');
+
+    /* =========================
+       THREE.JS SETUP
+    ========================== */
+    const container = document.getElementById('canvasWrap');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x020617, 8, 20);
+
+    const camera = new THREE.PerspectiveCamera(
+      60,
+      container.clientWidth / container.clientHeight,
+      0.1,
+      100
+    );
+    camera.position.set(0, 2.2, 6);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setClearColor(0x020617);
+    container.appendChild(renderer.domElement);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.4);
+    scene.add(ambient);
+
+    const directional = new THREE.DirectionalLight(0xffffff, 1);
+    directional.position.set(5, 10, 5);
+    scene.add(directional);
+
+    const geometry = new THREE.IcosahedronGeometry(1.2, 1);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.35,
+      metalness: 0.1
+    });
+
+    const mesh = new THREE.Mesh(geometry, material);
+    scene.add(mesh);
+
+    /* =========================
+       Resize Handling
+    ========================== */
+    window.addEventListener('resize', () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    /* =========================
+       Animation Loop
+    ========================== */
+    let lastFrame = performance.now();
+    function animate(now) {
+      const delta = (now - lastFrame) / 1000;
+      lastFrame = now;
+
+      mesh.rotation.y += delta * 0.8;
+      mesh.rotation.x += delta * 0.4;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+
+    /* =========================
+       UI + State Helpers
+    ========================== */
+    function setState(newState, message, color) {
+      state = newState;
+      statusText.textContent = message || '';
+      overlay.textContent = message || '';
+      overlay.style.color = color || 'var(--text)';
+      overlay.style.opacity = message ? '1' : '0';
+    }
+
+    function updateStats() {
+      attemptsEl.textContent = attempts.length;
+      if (!attempts.length) {
+        bestEl.textContent = averageEl.textContent = lastEl.textContent = '—';
+        return;
+      }
+
+      const best = Math.min(...attempts);
+      const avg = Math.round(attempts.reduce((a, b) => a + b, 0) / attempts.length);
+
+      bestEl.textContent = best;
+      averageEl.textContent = avg;
+      lastEl.textContent = attempts[attempts.length - 1];
+    }
+
+    function clearTimeoutSafe() {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    }
+
+    /* =========================
+       Game Logic
+    ========================== */
+    function startGame() {
+      if (state !== State.IDLE && state !== State.RESULT && state !== State.ERROR) return;
+
+      clearTimeoutSafe();
+      material.color.setHex(0xf59e0b);
+
+      setState(State.WAITING, 'Wait for green…', 'var(--waiting)');
+
+      const delay = 1000 + Math.random() * 4000;
+
+      timeoutId = setTimeout(() => {
+        material.color.setHex(0x10b981);
+        startTimestamp = performance.now();
+        setState(State.READY, 'CLICK!', 'var(--ready)');
+      }, delay);
+    }
+
+    function handleReaction() {
+      if (state === State.WAITING) {
+        clearTimeoutSafe();
+        material.color.setHex(0xef4444);
+        setState(State.ERROR, 'False start!', 'var(--error)');
+        return;
+      }
+
+      if (state === State.READY) {
+        const reaction = Math.round(performance.now() - startTimestamp);
+        attempts.push(reaction);
+        setState(State.RESULT, `${reaction} ms`, 'var(--result)');
+        updateStats();
+      }
+    }
+
+    function resetGame() {
+      clearTimeoutSafe();
+      attempts.length = 0;
+      updateStats();
+      material.color.setHex(0xf59e0b);
+      setState(State.IDLE, 'Press start when ready.', 'var(--secondary)');
+    }
+
+    /* =========================
+       Event Binding
+    ========================== */
+    startBtn.addEventListener('click', startGame);
+    resetBtn.addEventListener('click', resetGame);
+    container.addEventListener('click', handleReaction);
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleReaction();
+      }
+    });
+
+    setState(State.IDLE, 'Press start when ready.', 'var(--secondary)');
+  </script>
+</body>
+</html>
